@@ -148,6 +148,126 @@ This application works on all modern browsers that support ES2020+ JavaScript:
 - Clear any build cache: `rm -rf dist`
 - Try rebuilding: `npm run build`
 
+## Solution Overview (WorkElate Assignment)
 
+This implementation adds three major feature areas on top of the existing spreadsheet app:
 
-# task_AI_native_Office_intern
+- **Task 1**: Column sorting and filtering on computed values, implemented purely at the view layer so formulas keep referencing original cells.
+- **Task 2**: Multi-cell copy/paste with clipboard integration, supporting internal copy/paste and pasting tab-separated data from Excel/Google Sheets with undo.
+- **Task 3**: Local storage persistence for cell data, formulas, styles, and grid dimensions with debounced saving and safe recovery from corrupted data.
+
+### Task 1 – Column Sort & Filter
+
+**Key decisions**
+
+- **View-layer only sorting**:  
+  The engine in `src/engine/core.js` remains the single source of truth for cell data and formulas. In `src/App.jsx` the UI maintains:
+  - `rowOrder: number[]` – visual order of engine row indices.
+  - `hiddenRows: Set<number>` – which engine rows are currently filtered out.
+  - `columnSorts` and `columnFilters` – per-column sort direction and filter configuration.
+
+  Sorting updates `rowOrder` but never changes the engine’s row/column indices, so formulas continue to refer to the same logical cells, regardless of sort order.
+
+- **Sorting on computed values**:  
+  A helper `getCellDisplayValue(row, col)` wraps `engine.getCell` and uses:
+  - error text if present (for example `#VALUE!`),
+  - otherwise the computed value,
+  - otherwise the raw string.
+
+  The sort comparator first tries numeric comparison when both sides are numeric, otherwise falls back to string comparison. Each header click cycles the column between **asc → desc → none**.
+
+- **Excel-like filtering**:  
+  Next to each column label is a filter button that opens a dropdown with:
+  - “Select All” / “Clear” shortcuts,
+  - a checkbox list of unique values in that column,
+  - “Apply” and “Close”.
+
+  Applying a filter updates `columnFilters` and recomputes `hiddenRows`, which simply omits those rows from rendering. Data is never deleted.
+
+- **Reversibility & UX**:  
+  - Per-column sorting is toggled by clicking the header, with ▲/▼ indicators.  
+  - Global “Clear Sorts” and “Clear Filters” toolbar buttons restore the default view.  
+  - Sorting and filtering are independent; whenever either changes, the app recomputes `rowOrder` and `hiddenRows` from the canonical engine rows.
+
+### Task 2 – Multi-Cell Copy & Paste
+
+**Selection model**
+
+- In addition to `selectedCell`, the app tracks `selectionRange` as `{ start: { r, c }, end: { r, c } }`.
+- Clicking a cell selects it; **Shift+click** extends to a rectangular range.
+- The selected rectangle is highlighted in the grid.
+
+**Copy (Ctrl/Cmd + C)**
+
+- A global key handler intercepts Ctrl/Cmd+C.
+- If there is a range, the app:
+  - builds a 2D matrix of **display values** using the same logic as the grid (errors or computed values, falling back to raw),
+  - converts it to TSV (columns joined with `\t`, rows with `\n`),
+  - writes that TSV to the clipboard (either via `clipboardData` during the key event or `navigator.clipboard.writeText` as a fallback).
+- This works both for internal paste and for pasting into Excel/Google Sheets.
+
+**Paste (Ctrl/Cmd + V)**
+
+- A global `paste` listener reads `text/plain`, splits by newline and tab into a 2D array, and starts pasting at the current `selectedCell`.
+- Values are written row by row until the grid bounds are reached; extra rows/columns are ignored rather than causing errors.
+- Strings starting with `=` are passed straight into the engine so formulas and relative references work as expected.
+
+**Undoable in a single step**
+
+- The engine exposes a `setCellsBatch(changes)` method, which:
+  - records one `batchset` entry on the undo stack with all changed cells,
+  - applies the changes and triggers recalculation,
+  - supports symmetric undo/redo for the entire batch.
+- The key handler maps:
+  - **Ctrl/Cmd + Z** to `engine.undo()` (undo batch),
+  - **Ctrl/Cmd + Shift + Z** to `engine.redo()`.
+
+This makes multi-cell pastes predictable to undo and redo.
+
+### Task 3 – Local Storage Persistence
+
+**What is persisted**
+
+- Raw cell contents and grid size via the engine:
+  - `exportState()` returns `{ rows, cols, data[][] }`.
+  - `importState(state)` restores rows/cols and raw values and rebuilds dependencies.
+- UI data:
+  - `cellStyles` (bold/italic/underline, colors, alignment, font size).
+
+Undo/redo history is **explicitly not persisted**.
+
+**Autosave with debounce**
+
+- `App.jsx` maintains a `version` state that increments on any grid mutation, via a `forceRerender` callback.
+- A debounced `useEffect` watches `[engine, version, cellStyles]`:
+  - after 500 ms of inactivity, it serializes:
+
+    ```js
+    {
+      engine: engine.exportState(),
+      ui: { cellStyles },
+    }
+    ```
+
+  - and saves it under the key `spreadsheet-state-v1` in `localStorage`.
+- All storage interactions are wrapped in `try/catch` so quota or serialization errors fail silently instead of crashing the UI.
+
+**Restore on reload**
+
+- On initial render, the engine is created and then, if `spreadsheet-state-v1` exists and parses, `eng.importState(parsed.engine)` is called.
+- `cellStyles` is also initialized from `parsed.ui.cellStyles` when available.
+- `importState` clears undo/redo stacks and recomputes all formulas, so history starts fresh on reload but the visible sheet state is preserved.
+
+**Handling corrupted data**
+
+- If JSON parsing or `importState` fails, the app falls back to a clean engine and empty styles, effectively resetting the sheet while continuing to work.
+
+## Assignment Branch
+
+All of the above changes were implemented on a single feature branch:
+
+```bash
+git checkout -b feature/sort-filter-clipboard-localstorage
+```
+
+This groups the sorting/filtering, clipboard, and persistence work into one clearly named branch.
