@@ -491,16 +491,17 @@ export function createEngine(initialRows = 50, initialCols = 50) {
     // ── Internal helpers ──
 
     let _currentBatch = null
+    let _suppressUndo = false
 
-
-    function beginBatch() {
+    function beginBatch(options = {}) {
         _batchMode = true
+        _suppressUndo = options.silent || false
     }
 
     function endBatch() {
         _batchMode = false
 
-        if (_currentBatch && _currentBatch.length > 0) {
+        if (!_suppressUndo && _currentBatch && _currentBatch.length > 0) {
             pushToUndoStack({
                 type: 'batch',
                 changes: _currentBatch
@@ -508,6 +509,8 @@ export function createEngine(initialRows = 50, initialCols = 50) {
         }
 
         _currentBatch = null
+        _suppressUndo = false
+
         recalculate()
     }
 
@@ -804,7 +807,7 @@ export function createEngine(initialRows = 50, initialCols = 50) {
     function executeSetCell(row, col, value) {
         const previousValue = getCellRaw(row, col).raw
 
-        if (!_batchMode) {
+        if (!_batchMode && !_suppressUndo) {
             if (previousValue !== value) {
                 pushToUndoStack({
                     type: 'set',
@@ -814,7 +817,7 @@ export function createEngine(initialRows = 50, initialCols = 50) {
                     newVal: value
                 })
             }
-        } else {
+        } else if (!_suppressUndo) {
             // collect batch updates
             if (!_currentBatch) _currentBatch = []
             if (previousValue !== value) {

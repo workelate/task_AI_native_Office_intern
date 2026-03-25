@@ -67,6 +67,8 @@ export default function App() {
       const styles = typeof parsed.styles === 'object' && parsed.styles !== null ? parsed.styles : {}
 
       // Restore cells
+      engine.beginBatch({ silent: true })
+
       cells.forEach((cell) => {
         if (
           cell &&
@@ -77,6 +79,8 @@ export default function App() {
           engine.setCell(cell.r, cell.c, cell.raw)
         }
       })
+
+      engine.endBatch()
 
       // Restore styles
       setCellStyles(styles || {})
