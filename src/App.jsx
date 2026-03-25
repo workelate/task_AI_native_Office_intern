@@ -127,6 +127,51 @@ export default function App() {
 
   // ----------------------------------------------------------
 
+  // Task 2
+  useEffect(() => {
+    const handleCopy = (e) => {
+      if (!selectedCell) return
+
+      const { r, c } = selectedCell
+      const cell = engine.getCell(r, c)
+
+      const value =
+        cell.error ??
+        (cell.computed !== null && cell.computed !== ''
+          ? String(cell.computed)
+          : cell.raw)
+
+      e.clipboardData.setData('text/plain', value)
+      e.preventDefault()
+    }
+
+    document.addEventListener('copy', handleCopy)
+    return () => document.removeEventListener('copy', handleCopy)
+  }, [selectedCell, engine])
+
+  useEffect(() => {
+    const handlePaste = (e) => {
+      if (!selectedCell) return
+
+      const text = e.clipboardData.getData('text/plain')
+      if (!text) return
+
+      const { r, c } = selectedCell
+
+      if (editingCell && editingCell.r === r && editingCell.c === c) {
+        setEditValue(text)
+      }
+
+      engine.setCell(r, c, text)
+      forceRerender()
+
+      e.preventDefault()
+    }
+
+    document.addEventListener('paste', handlePaste)
+    return () => document.removeEventListener('paste', handlePaste)
+  }, [selectedCell, engine, forceRerender])
+
   // ────── Close filter dropdown when clicking outside ──────
   useEffect(() => {
     if (openFilterCol === null) return
