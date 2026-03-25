@@ -4,6 +4,7 @@ import { createEngine } from './engine/core.js'
 
 const TOTAL_ROWS = 50
 const TOTAL_COLS = 50
+const STORAGE_KEY = 'spreadsheet_v1'
 
 export default function App() {
   const [engine] = useState(() => createEngine(TOTAL_ROWS, TOTAL_COLS))
@@ -28,6 +29,103 @@ export default function App() {
   const filterDropdownRef = useRef(null)
 
   const forceRerender = useCallback(() => setVersion(v => v + 1), [])
+
+  // ────── Task 3 ──────
+  const isRestoringRef = useRef(true)
+
+  const extractCells = useCallback(() => {
+    const cells = []
+
+    for (let r = 0; r < engine.rows; r++) {
+      for (let c = 0; c < engine.cols; c++) {
+        const { raw } = engine.getCell(r, c)
+        if (raw !== '') {
+          cells.push({ r, c, raw })
+        }
+      }
+    }
+
+    return cells
+  }, [engine])
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY)
+      if (!saved) {
+        isRestoringRef.current = false
+        return
+      }
+
+      const parsed = JSON.parse(saved)
+
+      // Validate structure
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error('Invalid data')
+      }
+
+      const cells = Array.isArray(parsed.cells) ? parsed.cells : []
+      const styles = typeof parsed.styles === 'object' && parsed.styles !== null ? parsed.styles : {}
+
+      // Restore cells
+      cells.forEach((cell) => {
+        if (
+          cell &&
+          typeof cell.r === 'number' &&
+          typeof cell.c === 'number' &&
+          typeof cell.raw === 'string'
+        ) {
+          engine.setCell(cell.r, cell.c, cell.raw)
+        }
+      })
+
+      // Restore styles
+      setCellStyles(styles || {})
+
+      forceRerender()
+    } catch (err) {
+      console.error('Failed to restore spreadsheet:', err)
+      localStorage.removeItem(STORAGE_KEY)
+    } finally {
+      isRestoringRef.current = false
+    }
+  }, [engine, forceRerender])
+
+  useEffect(() => {
+    if (isRestoringRef.current) return
+
+    const timeout = setTimeout(() => {
+      try {
+        const data = {
+          version: 1,
+          cells: extractCells(),
+          styles: cellStyles,
+          rows: engine.rows,
+          cols: engine.cols,
+        }
+
+        const serialized = JSON.stringify(data)
+
+        // Basic size safety (~5MB limit)
+        if (serialized.length > 4_500_000) {
+          console.warn('Storage limit approaching, skipping save')
+          return
+        }
+
+        localStorage.setItem(STORAGE_KEY, serialized)
+      } catch (err) {
+        console.error('Failed to save spreadsheet:', err)
+      }
+    }, 500)
+
+    return () => clearTimeout(timeout)
+  }, [
+    cellStyles,
+    engine,
+    extractCells,
+    _version, // IMPORTANT: triggers save when data changes
+  ])
+
+  // ----------------------------------------------------------
 
   // ────── Close filter dropdown when clicking outside ──────
   useEffect(() => {
