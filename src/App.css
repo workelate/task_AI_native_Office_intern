@@ -65,6 +65,7 @@ body {
 .toolbar-group:last-child {
   border-right: none;
   margin-left: auto;
+  flex: 1;
 }
 
 .toolbar-label {
