@@ -490,6 +490,27 @@ export function createEngine(initialRows = 50, initialCols = 50) {
 
     // ── Internal helpers ──
 
+    let _currentBatch = null
+
+
+    function beginBatch() {
+        _batchMode = true
+    }
+
+    function endBatch() {
+        _batchMode = false
+
+        if (_currentBatch && _currentBatch.length > 0) {
+            pushToUndoStack({
+                type: 'batch',
+                changes: _currentBatch
+            })
+        }
+
+        _currentBatch = null
+        recalculate()
+    }
+
     function cellKey(row, col) {
         return indexToCellKey(row, col)
     }
@@ -782,14 +803,32 @@ export function createEngine(initialRows = 50, initialCols = 50) {
 
     function executeSetCell(row, col, value) {
         const previousValue = getCellRaw(row, col).raw
-        // Only create undo entry if value actually changed
-        // This prevents undo stack pollution with no-op edits
-        if (previousValue !== value) {
-            pushToUndoStack({ type: 'set', r: row, c: col, oldVal: previousValue, newVal: value })
+
+        if (!_batchMode) {
+            if (previousValue !== value) {
+                pushToUndoStack({
+                    type: 'set',
+                    r: row,
+                    c: col,
+                    oldVal: previousValue,
+                    newVal: value
+                })
+            }
+        } else {
+            // collect batch updates
+            if (!_currentBatch) _currentBatch = []
+            if (previousValue !== value) {
+                _currentBatch.push({
+                    r: row,
+                    c: col,
+                    oldVal: previousValue,
+                    newVal: value
+                })
+            }
         }
+
         setCellRaw(row, col, value)
         _generation++
-        recalculate()
     }
 
     function executeInsertRow(atIndex) {
@@ -835,7 +874,32 @@ export function createEngine(initialRows = 50, initialCols = 50) {
             setCellRaw(entry.r, entry.c, entry.oldVal)
             _generation++
             recalculate()
-        } else {
+        } else if (entry.type === 'batch') {
+            const reverse = []
+
+            entry.changes.forEach(change => {
+                const current = getCellRaw(change.r, change.c).raw
+
+                reverse.push({
+                    r: change.r,
+                    c: change.c,
+                    oldVal: current,
+                    newVal: change.oldVal
+                })
+
+                // ✅ FIX: revert to old value
+                setCellRaw(change.r, change.c, change.oldVal)
+            })
+
+            redoStack.push({
+                type: 'batch',
+                changes: reverse
+            })
+
+            _generation++
+            recalculate()
+        }
+        else {
             // For structural changes (row/col insert/delete), save current state to redo
             // and restore the snapshot from undo entry
             // Note: The snapshot contains the cell data, but rows/cols must be restored separately
@@ -865,7 +929,32 @@ export function createEngine(initialRows = 50, initialCols = 50) {
             setCellRaw(entry.r, entry.c, entry.newVal)
             _generation++
             recalculate()
-        } else {
+        } else if (entry.type === 'batch') {
+            const reverse = []
+
+            entry.changes.forEach(change => {
+                const current = getCellRaw(change.r, change.c).raw
+
+                reverse.push({
+                    r: change.r,
+                    c: change.c,
+                    oldVal: current,
+                    newVal: change.newVal
+                })
+
+                setCellRaw(change.r, change.c, change.newVal)
+            })
+
+            undoStack.push({
+                type: 'batch',
+                changes: reverse
+            })
+
+            _generation++
+            recalculate()
+        }
+
+        else {
             undoStack.push({
                 ...entry,
                 snap: takeSnapshot(),
@@ -918,5 +1007,7 @@ export function createEngine(initialRows = 50, initialCols = 50) {
         canRedo: () => redoStack.length > 0,
         // Internal state is not exposed - if you need to serialize/deserialize,
         // you'll need to work with the public API or add new methods
+        beginBatch,
+        endBatch,
     }
 }

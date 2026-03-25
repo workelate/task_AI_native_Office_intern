@@ -156,21 +156,47 @@ export default function App() {
       const text = e.clipboardData.getData('text/plain')
       if (!text) return
 
-      const { r, c } = selectedCell
+      const rows = text
+        .split('\n')
+        .filter(r => r.length > 0)
+        .map(r => r.split('\t'))
 
-      if (editingCell && editingCell.r === r && editingCell.c === c) {
-        setEditValue(text)
-      }
+      const startRow = selectedCell.r
+      const startCol = selectedCell.c
 
-      engine.setCell(r, c, text)
+      engine.beginBatch()
+
+      rows.forEach((cols, i) => {
+        cols.forEach((value, j) => {
+          const r = startRow + i
+          const c = startCol + j
+
+          if (r < engine.rows && c < engine.cols) {
+            // update edit UI only for first cell
+            if (
+              i === 0 &&
+              j === 0 &&
+              editingCell &&
+              editingCell.r === r &&
+              editingCell.c === c
+            ) {
+              setEditValue(value)
+            }
+
+            engine.setCell(r, c, value)
+          }
+        })
+      })
+
+      engine.endBatch()
+
       forceRerender()
-
       e.preventDefault()
     }
 
     document.addEventListener('paste', handlePaste)
     return () => document.removeEventListener('paste', handlePaste)
-  }, [selectedCell, engine, forceRerender])
+  }, [selectedCell, editingCell, engine, forceRerender])
 
   // ────── Close filter dropdown when clicking outside ──────
   useEffect(() => {
