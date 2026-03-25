@@ -144,6 +144,18 @@ body {
   cursor: not-allowed;
 }
 
+/* Task 1: Clear sort/filter button */
+.filter-clear-btn {
+  color: #e65100;
+  border-color: #e65100;
+  white-space: nowrap;
+}
+
+.filter-clear-btn:hover {
+  background: #fff3e0;
+  border-color: #bf360c;
+}
+
 .toolbar-select {
   padding: 6px 10px;
   font-size: 13px;
@@ -279,7 +291,7 @@ body {
   background: #f8f9fa;
   border: 1px solid #dadce0;
   font-size: 12px;
-  padding: 6px 4px;
+  padding: 0;
   text-align: center;
   font-family: inherit;
   font-weight: 600;
@@ -289,10 +301,214 @@ body {
   top: 0;
   z-index: 10;
   box-shadow: 0 2px 2px rgba(0, 0, 0, 0.05);
+  /* Needed for filter dropdown positioning */
+  overflow: visible;
 }
 
-.col-header:hover {
+/* Task 1: sorted / filtered header states */
+.col-header--sorted {
+  background: #e8f0fe;
+  color: #1a73e8;
+}
+
+.col-header--filtered {
+  background: #fff8e1;
+}
+
+.col-header--sorted.col-header--filtered {
+  background: #e8f0fe;
+}
+
+/* Task 1: inner flex layout for label + filter button */
+.col-header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 4px;
+  height: 32px;
+}
+
+.col-header-label {
+  flex: 1;
+  text-align: center;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+  transition: background 0.1s;
+}
+
+.col-header-label:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.sort-indicator {
+  font-size: 10px;
+  opacity: 0.6;
+}
+
+/* Task 1: filter toggle button inside column header */
+.filter-btn {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  color: #9aa0a6;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.1s, color 0.1s;
+  line-height: 1;
+}
+
+.filter-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: #5f6368;
+}
+
+.filter-btn--active {
+  color: #1a73e8;
+}
+
+.filter-btn--open {
+  background: rgba(26, 115, 232, 0.12);
+  color: #1a73e8;
+}
+
+/* ── Task 1: Filter Dropdown ── */
+.filter-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 100;
+  background: #ffffff;
+  border: 1px solid #dadce0;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  min-width: 180px;
+  max-width: 260px;
+  width: max-content;
+  font-size: 13px;
+  color: #202124;
+  overflow: hidden;
+}
+
+.filter-dropdown-search {
+  padding: 8px 8px 4px 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.filter-search-input {
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 12px;
+  border: 1px solid #dadce0;
+  border-radius: 4px;
+  outline: none;
+  font-family: inherit;
+  color: #202124;
+  background: #f8f9fa;
+  transition: border-color 0.15s;
+}
+
+.filter-search-input:focus {
+  border-color: #1a73e8;
+  background: #ffffff;
+}
+
+.filter-dropdown-actions {
+  display: flex;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.filter-action-btn {
+  flex: 1;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  font-weight: 500;
+  border: 1px solid #dadce0;
+  background: #f8f9fa;
+  border-radius: 3px;
+  cursor: pointer;
+  color: #5f6368;
+  transition: background 0.1s;
+  min-height: unset;
+}
+
+.filter-action-btn:hover {
+  background: #e8eaed;
+  color: #202124;
+}
+
+.filter-dropdown-list {
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.filter-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.filter-option:hover {
+  background: #f8f9fa;
+}
+
+.filter-option input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  accent-color: #1a73e8;
+  flex-shrink: 0;
+}
+
+.filter-option-label {
+  font-size: 12px;
+  color: #202124;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.filter-no-results {
+  padding: 10px;
+  text-align: center;
+  color: #9aa0a6;
+  font-size: 12px;
+}
+
+/* Scrollbar styling for filter list */
+.filter-dropdown-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.filter-dropdown-list::-webkit-scrollbar-track {
   background: #f1f3f4;
+}
+
+.filter-dropdown-list::-webkit-scrollbar-thumb {
+  background: #dadce0;
+  border-radius: 3px;
 }
 
 /* Row header */

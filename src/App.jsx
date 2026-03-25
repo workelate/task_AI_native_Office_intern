@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useMemo } from 'react'
+import { useState, useRef, useCallback, useMemo, useEffect } from 'react'
 import './App.css'
 import { createEngine } from './engine/core.js'
 
@@ -6,22 +6,177 @@ const TOTAL_ROWS = 50
 const TOTAL_COLS = 50
 
 export default function App() {
-  // Engine instance is created once and reused across renders
-  // Note: The engine maintains its own internal state, so React state is only used for UI updates
   const [engine] = useState(() => createEngine(TOTAL_ROWS, TOTAL_COLS))
-  const [version, setVersion] = useState(0)
+  const [_version, setVersion] = useState(0)
   const [selectedCell, setSelectedCell] = useState(null)
   const [editingCell, setEditingCell] = useState(null)
   const [editValue, setEditValue] = useState('')
-  // Cell styles are stored separately from engine data
-  // Format: { "row,col": { bold: bool, italic: bool, ... } }
   const [cellStyles, setCellStyles] = useState({})
   const cellInputRef = useRef(null)
 
+  // ────── Task 1: Sort & Filter state ──────
+  // sortConfig: { col: number | null, direction: 'asc' | 'desc' | null }
+  const [sortConfig, setSortConfig] = useState({ col: null, direction: null })
+  // activeFilters: plain object { [col]: Set<string> }
+  // When a col key is present, only rows whose display value is in that Set are shown
+  const [activeFilters, setActiveFilters] = useState({})
+  // openFilterCol: which column's filter dropdown is currently open (null = none)
+  const [openFilterCol, setOpenFilterCol] = useState(null)
+  // filterSearch: per-column search string inside the filter dropdown
+  const [filterSearch, setFilterSearch] = useState('')
+
+  const filterDropdownRef = useRef(null)
+
   const forceRerender = useCallback(() => setVersion(v => v + 1), [])
 
-  // ────── Cell style helpers ──────
+  // ────── Close filter dropdown when clicking outside ──────
+  useEffect(() => {
+    if (openFilterCol === null) return
+    function handleClickOutside(e) {
+      if (filterDropdownRef.current && !filterDropdownRef.current.contains(e.target)) {
+        setOpenFilterCol(null)
+        setFilterSearch('')
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [openFilterCol])
 
+  // ────── Helper: get the display value for a cell (what the user sees) ──────
+  const getCellDisplayValue = useCallback((row, col) => {
+    const cellData = engine.getCell(row, col)
+    if (cellData.error) return cellData.error
+    if (cellData.computed !== null && cellData.computed !== '') return String(cellData.computed)
+    return cellData.raw
+  }, [engine])
+
+  // ────── Task 1: Derived visibleRows ──────
+  // This is pure view-layer: engine row indices are preserved so formulas are unaffected
+  const visibleRows = useMemo(() => {
+    let rows = Array.from({ length: engine.rows }, (_, i) => i)
+
+    // 1. Apply filters: hide rows that don't match every active filter
+    for (const [colStr, allowedSet] of Object.entries(activeFilters)) {
+      if (!allowedSet || allowedSet.size === 0) continue
+      const col = parseInt(colStr, 10)
+      rows = rows.filter(rowIdx => {
+        const val = getCellDisplayValue(rowIdx, col)
+        return allowedSet.has(val)
+      })
+    }
+
+    // 2. Apply sort on computed values
+    if (sortConfig.col !== null && sortConfig.direction !== null) {
+      const col = sortConfig.col
+      const dir = sortConfig.direction
+      rows = [...rows].sort((aIdx, bIdx) => {
+        const aRaw = getCellDisplayValue(aIdx, col)
+        const bRaw = getCellDisplayValue(bIdx, col)
+        const aEmpty = aRaw === '' || aRaw === null || aRaw === undefined
+        const bEmpty = bRaw === '' || bRaw === null || bRaw === undefined
+        // Always push empty cells to the bottom regardless of sort direction
+        if (aEmpty && bEmpty) return 0
+        if (aEmpty) return 1
+        if (bEmpty) return -1
+        // Try numeric comparison first
+        const aNum = parseFloat(aRaw)
+        const bNum = parseFloat(bRaw)
+        let cmp
+        if (!isNaN(aNum) && !isNaN(bNum)) {
+          cmp = aNum - bNum
+        } else {
+          cmp = String(aRaw).localeCompare(String(bRaw))
+        }
+        return dir === 'asc' ? cmp : -cmp
+      })
+    }
+
+    return rows
+  }, [engine.rows, sortConfig, activeFilters, getCellDisplayValue])
+
+  // ────── Task 1: Cycle sort on column header click ──────
+  const handleSortClick = useCallback((col) => {
+    setSortConfig(prev => {
+      if (prev.col !== col) return { col, direction: 'asc' }
+      if (prev.direction === 'asc') return { col, direction: 'desc' }
+      if (prev.direction === 'desc') return { col: null, direction: null }
+      return { col, direction: 'asc' }
+    })
+  }, [])
+
+  // ────── Task 1: Get unique display values for a column (for filter dropdown) ──────
+  const getColumnUniqueValues = useCallback((col) => {
+    const vals = new Set()
+    for (let r = 0; r < engine.rows; r++) {
+      vals.add(getCellDisplayValue(r, col))
+    }
+    // Sort: numbers first numerically, then strings alphabetically
+    return [...vals].sort((a, b) => {
+      const an = parseFloat(a), bn = parseFloat(b)
+      if (!isNaN(an) && !isNaN(bn)) return an - bn
+      return String(a).localeCompare(String(b))
+    })
+  }, [engine.rows, getCellDisplayValue])
+
+  // ────── Task 1: Open/close filter dropdown ──────
+  const handleFilterBtnClick = useCallback((e, col) => {
+    e.stopPropagation()
+    setOpenFilterCol(prev => {
+      if (prev === col) {
+        setFilterSearch('')
+        return null
+      }
+      setFilterSearch('')
+      return col
+    })
+  }, [])
+
+  // ────── Task 1: Toggle a single value in a column's filter ──────
+  const toggleFilterValue = useCallback((col, value) => {
+    setActiveFilters(prev => {
+      const allVals = getColumnUniqueValues(col)
+      const current = prev[col] || new Set(allVals)
+      const next = new Set(current)
+      if (next.has(value)) {
+        next.delete(value)
+      } else {
+        next.add(value)
+      }
+      // If everything is checked, remove the filter entirely (same as no filter)
+      if (next.size === allVals.length) {
+        const updated = { ...prev }
+        delete updated[col]
+        return updated
+      }
+      return { ...prev, [col]: next }
+    })
+  }, [getColumnUniqueValues])
+
+  // ────── Task 1: Select all / deselect all in a column filter ──────
+  const setFilterAll = useCallback((col, selectAll) => {
+    if (selectAll) {
+      setActiveFilters(prev => {
+        const updated = { ...prev }
+        delete updated[col]
+        return updated
+      })
+    } else {
+      setActiveFilters(prev => ({ ...prev, [col]: new Set() }))
+    }
+  }, [])
+
+  // ────── Task 1: Clear all sort and filter state ──────
+  const clearSortAndFilter = useCallback(() => {
+    setSortConfig({ col: null, direction: null })
+    setActiveFilters({})
+    setOpenFilterCol(null)
+    setFilterSearch('')
+  }, [])
+
+  // ────── Task 1: Check if any sort/filter is active ──────
+  const hasSortOrFilter = sortConfig.col !== null || Object.keys(activeFilters).length > 0
+
+  // ────── Cell style helpers ──────
   const getCellStyle = useCallback((row, col) => {
     const key = `${row},${col}`
     return cellStyles[key] || {
@@ -39,7 +194,6 @@ export default function App() {
   }, [getCellStyle])
 
   // ────── Cell editing ──────
-
   const startEditing = useCallback((row, col) => {
     setSelectedCell({ r: row, c: col })
     setEditingCell({ r: row, c: col })
@@ -49,7 +203,6 @@ export default function App() {
   }, [engine])
 
   const commitEdit = useCallback((row, col) => {
-    // Only commit if the value actually changed to avoid unnecessary recalculations
     const currentCell = engine.getCell(row, col)
     if (currentCell.raw !== editValue) {
       engine.setCell(row, col, editValue)
@@ -68,12 +221,14 @@ export default function App() {
   }, [editingCell, commitEdit, startEditing])
 
   // ────── Keyboard navigation ──────
-
   const handleKeyDown = useCallback((event, row, col) => {
     if (event.key === 'Enter') {
       event.preventDefault()
       commitEdit(row, col)
-      startEditing(Math.min(row + 1, engine.rows - 1), col)
+      // Navigate to next visible row below
+      const currentVisIdx = visibleRows.indexOf(row)
+      const nextVisIdx = Math.min(currentVisIdx + 1, visibleRows.length - 1)
+      startEditing(visibleRows[nextVisIdx], col)
     } else if (event.key === 'Tab') {
       event.preventDefault()
       commitEdit(row, col)
@@ -84,28 +239,32 @@ export default function App() {
     } else if (event.key === 'ArrowDown') {
       event.preventDefault()
       commitEdit(row, col)
-      startEditing(Math.min(row + 1, engine.rows - 1), col)
+      const currentVisIdx = visibleRows.indexOf(row)
+      const nextVisIdx = Math.min(currentVisIdx + 1, visibleRows.length - 1)
+      startEditing(visibleRows[nextVisIdx], col)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       commitEdit(row, col)
-      startEditing(Math.max(row - 1, 0), col)
+      const currentVisIdx = visibleRows.indexOf(row)
+      const prevVisIdx = Math.max(currentVisIdx - 1, 0)
+      startEditing(visibleRows[prevVisIdx], col)
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault()
       commitEdit(row, col)
       if (col > 0) {
         startEditing(row, col - 1)
-      } else if (row > 0) {
-        startEditing(row - 1, engine.cols - 1)
+      } else {
+        const currentVisIdx = visibleRows.indexOf(row)
+        if (currentVisIdx > 0) startEditing(visibleRows[currentVisIdx - 1], engine.cols - 1)
       }
     } else if (event.key === 'ArrowRight') {
       event.preventDefault()
       commitEdit(row, col)
       startEditing(row, Math.min(col + 1, engine.cols - 1))
     }
-  }, [engine, commitEdit, startEditing])
+  }, [engine, commitEdit, startEditing, visibleRows])
 
   // ────── Formula bar handlers ──────
-
   const handleFormulaBarKeyDown = useCallback((event) => {
     if (!editingCell) return
     handleKeyDown(event, editingCell.r, editingCell.c)
@@ -124,12 +283,10 @@ export default function App() {
   }, [editingCell, selectedCell])
 
   // ────── Undo / Redo ──────
-
   const handleUndo = useCallback(() => { if (engine.undo()) forceRerender() }, [engine, forceRerender])
   const handleRedo = useCallback(() => { if (engine.redo()) forceRerender() }, [engine, forceRerender])
 
   // ────── Formatting toggles ──────
-
   const toggleBold = useCallback(() => {
     if (!selectedCell) return
     const style = getCellStyle(selectedCell.r, selectedCell.c)
@@ -169,14 +326,10 @@ export default function App() {
   }, [selectedCell, updateCellStyle])
 
   // ────── Clear operations ──────
-
   const clearSelectedCell = useCallback(() => {
     if (!selectedCell) return
     engine.setCell(selectedCell.r, selectedCell.c, '')
     forceRerender()
-    // Remove style entry for cleared cell
-    // Note: This deletes the style object entirely - if you need to preserve default styles,
-    // you may want to set them explicitly rather than deleting
     const key = `${selectedCell.r},${selectedCell.c}`
     setCellStyles(prev => { const next = { ...prev }; delete next[key]; return next })
     setEditValue('')
@@ -193,10 +346,10 @@ export default function App() {
     setSelectedCell(null)
     setEditingCell(null)
     setEditValue('')
-  }, [engine, forceRerender])
+    clearSortAndFilter()
+  }, [engine, forceRerender, clearSortAndFilter])
 
   // ────── Row / Column operations ──────
-
   const insertRow = useCallback(() => {
     if (!selectedCell) return
     engine.insertRow(selectedCell.r)
@@ -230,7 +383,6 @@ export default function App() {
   }, [selectedCell, engine, forceRerender])
 
   // ────── Derived state ──────
-
   const selectedCellStyle = useMemo(() => {
     return selectedCell ? getCellStyle(selectedCell.r, selectedCell.c) : null
   }, [selectedCell, getCellStyle])
@@ -250,15 +402,11 @@ export default function App() {
     ? `${getColumnLabel(selectedCell.c)}${selectedCell.r + 1}`
     : 'No cell'
 
-  // Formula bar shows the raw formula text, not the computed value
-  // When editing, show the current editValue; otherwise show the cell's raw content
-  // Note: This is different from the cell display, which shows computed values
   const formulaBarValue = editingCell
     ? editValue
     : (selectedCell ? engine.getCell(selectedCell.r, selectedCell.c).raw : '')
 
   // ────── Render ──────
-
   return (
     <div className="app-wrapper">
       <div className="app-header">
@@ -331,6 +479,15 @@ export default function App() {
             <button className="toolbar-btn danger" onClick={clearSelectedCell}>✕ Cell</button>
             <button className="toolbar-btn danger" onClick={clearAllCells}>✕ All</button>
           </div>
+
+          {/* Task 1: Clear sort/filter button — only shown when active */}
+          {hasSortOrFilter && (
+            <div className="toolbar-group">
+              <button className="toolbar-btn filter-clear-btn" onClick={clearSortAndFilter} title="Clear all sorting and filters">
+                ✕ Sort/Filter
+              </button>
+            </div>
+          )}
         </div>
 
         {/* ── Formula Bar ── */}
@@ -352,15 +509,60 @@ export default function App() {
             <thead>
               <tr>
                 <th className="col-header-blank"></th>
-                {Array.from({ length: engine.cols }, (_, colIndex) => (
-                  <th key={colIndex} className="col-header">
-                    {getColumnLabel(colIndex)}
-                  </th>
-                ))}
+                {Array.from({ length: engine.cols }, (_, colIndex) => {
+                  const isSortedAsc = sortConfig.col === colIndex && sortConfig.direction === 'asc'
+                  const isSortedDesc = sortConfig.col === colIndex && sortConfig.direction === 'desc'
+                  const isFiltered = !!activeFilters[colIndex]
+                  const isFilterOpen = openFilterCol === colIndex
+
+                  return (
+                    <th
+                      key={colIndex}
+                      className={`col-header ${isSortedAsc || isSortedDesc ? 'col-header--sorted' : ''} ${isFiltered ? 'col-header--filtered' : ''}`}
+                    >
+                      <div className="col-header-inner">
+                        {/* Sort trigger: clicking the label cycles sort */}
+                        <span
+                          className="col-header-label"
+                          onClick={() => handleSortClick(colIndex)}
+                          title="Click to sort"
+                        >
+                          {getColumnLabel(colIndex)}
+                          <span className="sort-indicator">
+                            {isSortedAsc ? ' ▲' : isSortedDesc ? ' ▼' : ' ⇅'}
+                          </span>
+                        </span>
+
+                        {/* Filter trigger button */}
+                        <button
+                          className={`filter-btn ${isFiltered ? 'filter-btn--active' : ''} ${isFilterOpen ? 'filter-btn--open' : ''}`}
+                          onClick={(e) => handleFilterBtnClick(e, colIndex)}
+                          title="Filter"
+                        >
+                          {isFiltered ? '🔽' : '▾'}
+                        </button>
+                      </div>
+
+                      {/* Filter dropdown — rendered inside the th for positioning */}
+                      {isFilterOpen && (
+                        <FilterDropdown
+                          col={colIndex}
+                          uniqueValues={getColumnUniqueValues(colIndex)}
+                          activeFilter={activeFilters[colIndex]}
+                          filterSearch={filterSearch}
+                          onSearchChange={setFilterSearch}
+                          onToggleValue={toggleFilterValue}
+                          onSetAll={setFilterAll}
+                          ref={filterDropdownRef}
+                        />
+                      )}
+                    </th>
+                  )
+                })}
               </tr>
             </thead>
             <tbody>
-              {Array.from({ length: engine.rows }, (_, rowIndex) => (
+              {visibleRows.map((rowIndex) => (
                 <tr key={rowIndex}>
                   <td className="row-header">{rowIndex + 1}</td>
                   {Array.from({ length: engine.cols }, (_, colIndex) => {
@@ -422,9 +624,64 @@ export default function App() {
         </div>
 
         <p className="footer-hint">
-          Click a cell to edit · Enter/Tab/Arrow keys to navigate · Formulas: =A1+B1 · =SUM(A1:A5) · =AVG(A1:A5) · =MAX(A1:A5) · =MIN(A1:A5)
+          Click column letter to sort (▲ asc → ▼ desc → ⇅ off) · Click ▾ for filter · Formulas: =SUM(A1:A5) · =AVG(A1:A5) · =MAX · =MIN
         </p>
       </div>
     </div>
   )
 }
+
+// ────── FilterDropdown component ──────
+import { forwardRef } from 'react'
+
+const FilterDropdown = forwardRef(function FilterDropdown(
+  { col, uniqueValues, activeFilter, filterSearch, onSearchChange, onToggleValue, onSetAll },
+  ref
+) {
+
+  const isChecked = (val) => !activeFilter || activeFilter.has(val)
+
+  const displayedValues = filterSearch.trim()
+    ? uniqueValues.filter(v => String(v).toLowerCase().includes(filterSearch.toLowerCase()))
+    : uniqueValues
+
+  return (
+    <div className="filter-dropdown" ref={ref} onMouseDown={(e) => e.stopPropagation()}>
+      {/* Search box */}
+      <div className="filter-dropdown-search">
+        <input
+          type="text"
+          className="filter-search-input"
+          placeholder="Search..."
+          value={filterSearch}
+          onChange={(e) => onSearchChange(e.target.value)}
+          autoFocus
+        />
+      </div>
+
+      {/* Select all / Deselect all */}
+      <div className="filter-dropdown-actions">
+        <button className="filter-action-btn" onClick={() => onSetAll(col, true)}>All</button>
+        <button className="filter-action-btn" onClick={() => onSetAll(col, false)}>None</button>
+      </div>
+
+      {/* Value list */}
+      <div className="filter-dropdown-list">
+        {displayedValues.length === 0 ? (
+          <div className="filter-no-results">No values</div>
+        ) : (
+          displayedValues.map((val) => (
+            <label key={val} className="filter-option">
+              <input
+                type="checkbox"
+                checked={isChecked(val)}
+                onChange={() => onToggleValue(col, val)}
+              />
+              <span className="filter-option-label">{val === '' ? '(empty)' : String(val)}</span>
+            </label>
+          ))
+        )}
+      </div>
+    </div>
+  )
+})
