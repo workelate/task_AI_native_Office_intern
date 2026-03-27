@@ -1,153 +1,158 @@
-# SpreadsheetApp
+# Spreadsheet App — WorkElate Assignment
 
-A modern web application built with React and Vite for creating and managing spreadsheets.
+## Overview
 
-## Prerequisites
+This project is a lightweight spreadsheet application built to replicate core Excel-like behaviors with a focus on correctness, performance, and clean architecture.
 
-Before you begin, ensure you have the following installed on your system:
+The implementation is centered around a **separation between the data layer (engine)** and the **view layer (UI)**, which allows features like sorting, filtering, and persistence to work without breaking formula references or user expectations.
 
-- **Node.js** (version 18 or higher) - [Download](https://nodejs.org/)
-- **npm** (comes with Node.js) or **yarn**
-- **Git** - [Download](https://git-scm.com/)
+---
 
-## Getting Started
+## Key Design Decisions
 
-### 1. Clone the Repository
+### 1. Engine vs View Separation
 
-```bash
-git clone https://github.com/tauhidst07/spreadhsheet.git
-cd SpreadsheetApp
-```
+- The spreadsheet engine manages:
+  - cell values (raw + computed)
+  - formula parsing and evaluation
+  - dependency graph and recalculation
+  - undo/redo history
 
-### 2. Install Dependencies
+- The UI layer derives state (e.g. `visibleRows`) without mutating engine data.
 
-Install all required project dependencies:
+This separation enables:
+
+- stable formula references
+- reversible sorting/filtering
+- predictable undo/redo behavior
+
+---
+
+# Task 1 — Column Sort & Filter
+
+## Implementation
+
+### Sorting
+
+- Sorting is implemented using a derived `visibleRows` array.
+- Instead of mutating data, row indices are reordered based on selected column values.
+- Sorting supports:
+  - ascending → descending → none cycling
+  - numeric and string comparison
+  - computed values (formula results)
+  - empty values pushed to bottom
+
+### Filtering
+
+- Filters are stored as:
+
+  ```ts
+  Record<number, Set<string>>;
+  ```
+
+- Each column maintains a set of allowed values.
+- Rows are filtered by matching **display values** (computed or raw).
+- Multiple filters combine using AND logic.
+
+### UI Features
+
+- Excel-like dropdown in column headers
+- Search within filter values
+- Select all / deselect all
+- Visual indicators for active sort/filter
+- Clear all sort/filter button
+
+---
+
+# Task 2 — Multi-Cell Copy & Paste
+
+## Implementation
+
+### Clipboard Integration
+
+- Native browser clipboard events (`copy`, `paste`) are used.
+- Ensures compatibility with:
+  - Excel
+  - Google Sheets
+  - internal copy-paste
+
+### Copy (Ctrl + C)
+
+- Copies **computed value**, not formula
+- Falls back to raw value or error if present
+- Writes plain text to clipboard
+
+### Paste (Ctrl + V)
+
+- Reads clipboard as plain text
+- Parses into 2D grid using:
+  - `\n` → rows
+  - `\t` → columns (TSV format)
+
+- Maps values onto grid starting from selected cell
+
+### Multi-Cell Support
+
+- Supports arbitrary rectangular pastes
+- Handles multi-row and multi-column input
+- Ignores out-of-bounds cells safely
+
+### Undo Support
+
+- Uses `engine.beginBatch()` / `endBatch()`
+- Entire paste operation is treated as a single undo step
+
+---
+
+# Task 3 — Local Storage Persistence
+
+## Implementation
+
+### What is Persisted
+
+- Only minimal required state:
+  - non-empty cell values (`raw`)
+  - cell styles
+  - grid dimensions
+
+Computed values and undo history are intentionally excluded.
+
+### Restore Logic
+
+- On app load:
+  - safely parse stored data
+  - validate structure
+  - restore cells and styles
+
+- Corrupted data is discarded safely
+
+### Auto-Save
+
+- Debounced saving (500ms)
+- Triggered on:
+  - cell updates
+  - style changes
+
+- Prevents excessive writes
+
+### Edge Case Handling
+
+- Storage size check (~5MB limit)
+- Skips saving if limit is approached
+- Prevents saving during restore phase
+
+---
+
+# How to Run
 
 ```bash
 npm install
 ```
 
-Or if you prefer yarn:
+Installs all dependencies.
 
 ```bash
-yarn install
+npm dev
 ```
 
-### 3. Run Development Server
-
-Start the development server with hot module replacement (HMR):
-
-```bash
-npm run dev
-```
-
-The application will be available at `http://localhost:5173`
-
-### 4. Build for Production
-
-Create an optimized production build:
-
-```bash
-npm run build
-```
-
-The build output will be in the `dist/` directory.
-
-### 5. Preview Production Build
-
-Preview the production build locally:
-
-```bash
-npm run preview
-```
-
-### 6. Lint Code
-
-Run ESLint to check for code quality issues:
-
-```bash
-npm run lint
-```
-
-## Project Structure
-
-```
-SpreadsheetApp/
-├── src/
-│   ├── App.jsx           # Main React component
-│   ├── App.css           # Application styles
-│   ├── main.jsx          # Application entry point
-│   ├── index.css         # Global styles
-│   ├── assets/           # Static assets (images, icons, etc.)
-│   └── engine/           # Core application logic
-│       └── core.js       # Engine core functionality
-├── public/               # Static files served as-is
-├── package.json          # Project dependencies and scripts
-├── vite.config.js        # Vite configuration
-├── eslint.config.js      # ESLint configuration
-├── index.html            # HTML entry point
-└── README.md             # This file
-```
-
-## Technologies Used
-
-- **React** - A JavaScript library for building user interfaces
-- **Vite** - A next-generation frontend build tool
-- **ESLint** - JavaScript linting utility
-- **CSS** - Styling and layout
-
-## Available Scripts
-
-| Command | Description |
-|---------|-------------|
-| `npm run dev` | Start the development server with hot reload |
-| `npm run build` | Build the application for production |
-| `npm run preview` | Preview the production build locally |
-| `npm run lint` | Run ESLint to check code quality |
-
-## Development Workflow
-
-1. Create a new branch for your feature:
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
-
-2. Make your changes and ensure the code passes linting:
-   ```bash
-   npm run lint
-   ```
-
-3. Commit your changes:
-   ```bash
-   git commit -m "Add description of your changes"
-   ```
-
-4. Push to your fork and create a Pull Request
-
-## Browser Support
-
-This application works on all modern browsers that support ES2020+ JavaScript:
-
-- Chrome (latest)
-- Firefox (latest)
-- Safari (latest)
-- Edge (latest)
-
-## Troubleshooting
-
-### Dependencies won't install
-- Clear npm cache: `npm cache clean --force`
-- Delete `node_modules` and `package-lock.json`, then reinstall: `rm -rf node_modules package-lock.json && npm install`
-
-### Port 5173 already in use
-- The dev server will automatically try the next available port
-- Or specify a custom port: `npm run dev -- --port 3000`
-
-### Build fails
-- Ensure all dependencies are installed: `npm install`
-- Clear any build cache: `rm -rf dist`
-- Try rebuilding: `npm run build`
-
-
-
-# task_AI_native_Office_intern
+Starts the development server.
